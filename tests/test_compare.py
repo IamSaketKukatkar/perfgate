@@ -51,3 +51,12 @@ def test_missing_metric_is_skipped():
     new = _samples(1.0, seed=3, cpu=False)
     metrics = [r.metric for r in compare_all(base, new)]
     assert metrics == ["wall_s"]
+
+
+def test_compare_all_adjusts_p_values_with_holm():
+    base, new = _samples(1.0, seed=1), _samples(1.2, seed=2)
+    single = compare_metric("wall_s", base, new)
+    together = {r.metric: r for r in compare_all(base, new)}
+    # Three metrics are tested, so wall time's p-value can only go up.
+    assert together["wall_s"].p_value >= single.p_value
+    assert together["wall_s"].verdict is Verdict.REGRESSION

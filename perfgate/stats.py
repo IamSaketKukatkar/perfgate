@@ -117,3 +117,22 @@ def mann_whitney_u(a: Sequence[float], b: Sequence[float]) -> tuple[float, float
     z = max(z, 0.0)
     p_value = math.erfc(z / math.sqrt(2))  # two-sided normal tail
     return u_a, min(p_value, 1.0)
+
+
+def holm(p_values: Sequence[float]) -> list[float]:
+    """Holm-Bonferroni adjusted p-values, in the same order as given.
+
+    PerfGate tests several metrics at once (time, CPU time, memory). Each test
+    has a 5% chance of a false alarm, so three tests together have a higher
+    chance. Holm's method corrects for that: the smallest p-value is multiplied
+    by the number of tests, the next by one less, and so on, and an adjusted
+    value is never allowed to be smaller than the one before it.
+    """
+    m = len(p_values)
+    order = sorted(range(m), key=lambda i: p_values[i])
+    adjusted = [0.0] * m
+    running_max = 0.0
+    for rank, i in enumerate(order):
+        running_max = max(running_max, min(1.0, (m - rank) * p_values[i]))
+        adjusted[i] = running_max
+    return adjusted

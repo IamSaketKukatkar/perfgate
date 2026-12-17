@@ -3,7 +3,7 @@ import random
 import pytest
 from scipy import stats as sp
 
-from perfgate.stats import _ranks, bootstrap_ci, mann_whitney_u, median, percent_change
+from perfgate.stats import _ranks, bootstrap_ci, holm, mann_whitney_u, median, percent_change
 
 
 def test_median_odd_and_even():
@@ -89,3 +89,14 @@ def test_bootstrap_ci_narrows_with_more_data():
 def test_bootstrap_bad_confidence():
     with pytest.raises(ValueError):
         bootstrap_ci([1, 2], [1, 2], confidence=1.5)
+
+
+def test_holm_by_hand():
+    # Sorted: 0.01 * 3 = 0.03, 0.03 * 2 = 0.06, 0.04 * 1 = 0.04 -> raised to 0.06.
+    assert holm([0.01, 0.04, 0.03]) == pytest.approx([0.03, 0.06, 0.06])
+
+
+def test_holm_caps_at_one_and_keeps_single_value():
+    assert holm([0.5, 0.9]) == [1.0, 1.0]
+    assert holm([0.02]) == [0.02]
+    assert holm([]) == []

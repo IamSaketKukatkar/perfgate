@@ -129,7 +129,7 @@ def to_html(
             f"<tr><td>Change</td><td>{r.change_pct:+.1f}%</td></tr>"
             f"<tr><td>95% confidence interval</td><td>{r.ci_low:+.1f}% to {r.ci_high:+.1f}%"
             "</td></tr>"
-            f"<tr><td>p-value (Mann-Whitney U)</td><td>{r.p_value:.3g}</td></tr>"
+            f"<tr><td>p-value (Mann-Whitney U, Holm-adjusted)</td><td>{r.p_value:.3g}</td></tr>"
             f"<tr><td>Runs</td><td>{len(b)} before, {len(n)} after</td></tr>"
             "</table></details></section>"
         )

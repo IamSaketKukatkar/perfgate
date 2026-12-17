@@ -5,7 +5,7 @@ from __future__ import annotations
 from .compare import MetricResult, Verdict
 from .measure import METRICS
 
-HEADERS = ["Metric", "Base median", "New median", "Change", "95% CI", "p-value", "Verdict"]
+HEADERS = ["Metric", "Base median", "New median", "Change", "95% CI", "p (Holm)", "Verdict"]
 
 
 def _fmt_value(value: float) -> str:

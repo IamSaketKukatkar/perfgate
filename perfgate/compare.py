@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 
 from .measure import METRICS, Sample
-from .stats import bootstrap_ci, mann_whitney_u, median, percent_change
+from .stats import bootstrap_ci, holm, mann_whitney_u, median, percent_change
 
 
 class Verdict(StrEnum):
@@ -84,9 +84,22 @@ def compare_all(
     threshold_pct: float = 5.0,
     alpha: float = 0.05,
 ) -> list[MetricResult]:
+    """Compare every recorded metric.
+
+    The p-values are Holm-adjusted across the metrics before deciding, so
+    testing three metrics does not raise the chance of a false alarm.
+    """
     results = []
     for metric in METRICS:
         result = compare_metric(metric, base, new, threshold_pct, alpha)
         if result is not None:
             results.append(result)
-    return results
+    adjusted = holm([r.p_value for r in results])
+    return [
+        replace(r, p_value=p, verdict=decide(r.ci_low, r.ci_high, p, threshold_pct, alpha))
+        for r, p in zip(results, adjusted, strict=True)
+    ]
+
+
+def any_inconclusive(results: list[MetricResult]) -> bool:
+    return any(r.verdict is Verdict.INCONCLUSIVE for r in results)
