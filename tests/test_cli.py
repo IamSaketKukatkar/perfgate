@@ -70,3 +70,17 @@ def test_ab_failing_command(tmp_path):
     ok = f'"{sys.executable}" -c "pass"'
     bad = f'"{sys.executable}" -c "raise SystemExit(1)"'
     assert main(["ab", "-n", "2", "-w", "0", "--base", ok, "--new", bad]) == EXIT_ERROR
+
+
+def test_compare_writes_html_report(tmp_path, capsys):
+    base, new = tmp_path / "b.json", tmp_path / "n.json"
+    _write(base, [1.0 + i * 0.001 for i in range(20)])
+    _write(new, [0.5 + i * 0.001 for i in range(20)])
+    page = tmp_path / "report.html"
+    code = main(["compare", str(base), str(new), "--html", str(page), "--title", "My change"])
+    assert code == EXIT_OK
+    out = capsys.readouterr().out
+    assert "Time went down 50%" in out
+    text = page.read_text()
+    assert "<h1>My change</h1>" in text
+    assert text.count("<circle") == 40  # one dot per run, before and after

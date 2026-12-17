@@ -7,7 +7,7 @@ peak memory), and uses statistics to decide whether a change really made it
 slower or bigger, really made it faster or smaller, or made no difference you
 can trust. It can fail a CI build when a real regression appears.
 
-It is small on purpose: under 600 lines of Python with **no runtime
+It is small on purpose: under 750 lines of Python with **no runtime
 dependencies**, and every statistical step is written out so it can be read
 and checked.
 
@@ -36,7 +36,51 @@ it the way a careful engineer would:
    matter**: p < 0.05 *and* the whole confidence interval is above the
    threshold (5% by default).
 
-## Example
+## Real use: making Retrace start 4x faster
+
+[Retrace](https://github.com/IamSaketKukatkar/retrace) is another project of
+mine, a RAG debugging tool. Timing the help command of each of my tools showed
+that `retrace --help` took about 0.95 s, while similar tools took 0.03 to
+0.26 s.
+
+**Finding the cause.** `python -X importtime -m retrace --help` lists how long
+every import takes. About 0.47 s of the 0.62 s import time was
+`retrace.retrieval.embeddings` importing scikit-learn, even though `--help`,
+`list` and `show` never use it.
+
+**The fix.** Import scikit-learn inside the class that uses it instead of at
+the top of the file
+([the commit](https://github.com/IamSaketKukatkar/retrace/commit/a239788)).
+Retrace's 58 tests still pass and its demo gives exactly the same accuracy
+(57.8% and 77.8%), so behaviour did not change.
+
+**Proving it.** PerfGate measured 30 runs before the change and 30 after
+(3 warm-up runs each, MacBook with Apple M5, macOS 26.6, Python 3.12,
+17 Dec 2026):
+
+```bash
+perfgate run -n 30 -w 3 -o case-study/help_before.json -- python -m retrace --help
+# ...apply the fix...
+perfgate run -n 30 -w 3 -o case-study/help_after.json  -- python -m retrace --help
+perfgate compare case-study/help_before.json case-study/help_after.json --html report.html
+```
+
+```
+Time went down 76% (658 ms to 156 ms). This is real, not noise.
+CPU time went down 76% (654 ms to 155 ms). This is real, not noise.
+Memory went down 63% (132.3 MB to 49.6 MB). This is real, not noise.
+```
+
+`retrace list` improved the same way: 663 ms to 158 ms, and 132.2 MB to
+50.7 MB. The raw runs are in [`case-study/`](case-study/), so anyone can
+re-run the comparison.
+
+The HTML report (`--html`) shows every run as a dot, so you can see the
+difference and the noise yourself:
+
+![PerfGate report for the Retrace start-up fix](docs/case-study.png)
+
+## A controlled example
 
 A real run on a MacBook (Apple M5, macOS 26.6, Python 3.12), recorded on
 17 Dec 2026. The "new" side does 20% more work in its main loop and also holds
@@ -100,6 +144,7 @@ How to read this:
 
 ```
 perfgate/
+  html.py      the visual report: plain-English verdicts and a dot per run
   measure.py   run a command, measure one run, take turns between commands
   stats.py     median, percent change, bootstrap interval, Mann-Whitney U
   compare.py   the decision rule: regression / improvement / no change / inconclusive
@@ -147,6 +192,8 @@ perfgate compare base.json new.json
 # Options for compare and ab
 --threshold 5     smallest change in percent that counts
 --alpha 0.05      significance level
+--html report.html  write a visual report (plain English plus a chart)
+--title "..."       heading for the reports
 --markdown f.md   also write the table as Markdown
 --summary         add the table to the GitHub Actions run summary
 --no-fail         exit 0 even if a regression is found
@@ -160,7 +207,7 @@ because then the difference may come from the machine and not the code.
 
 ## CI
 
-[`ci.yml`](.github/workflows/ci.yml) runs lint and the 62 tests on Ubuntu,
+[`ci.yml`](.github/workflows/ci.yml) runs lint and the 65 tests on Ubuntu,
 macOS and Windows with Python 3.11, 3.12 and 3.13. A second job measures the
 demo workload against a +20% version on each operating system and writes the
 result table to the run's summary page, so real Windows and Linux measurements

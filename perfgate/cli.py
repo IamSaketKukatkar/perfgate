@@ -18,6 +18,7 @@ from pathlib import Path
 
 from . import __version__, results
 from .compare import compare_all
+from .html import plain_sentence, to_html
 from .measure import CommandFailed, Sample, run_interleaved
 from .report import any_regression, to_markdown, to_text
 
@@ -42,10 +43,23 @@ def _progress(done: int, total: int) -> None:
         print(file=sys.stderr)
 
 
-def _report(base: list[Sample], new: list[Sample], args: argparse.Namespace, title: str) -> int:
+def _report(
+    base: list[Sample],
+    new: list[Sample],
+    args: argparse.Namespace,
+    title: str,
+    command: str = "",
+) -> int:
     comparison = compare_all(base, new, args.threshold, args.alpha)
+    for r in comparison:
+        print(plain_sentence(r, args.threshold))
+    print()
     print(to_text(comparison), flush=True)
     markdown = to_markdown(comparison, title)
+    if args.html:
+        page = to_html(title, comparison, base, new, args.threshold, command)
+        Path(args.html).write_text(page, encoding="utf-8")
+        print(f"\nReport written to {args.html}")
     if args.markdown:
         Path(args.markdown).write_text(markdown, encoding="utf-8")
     # In GitHub Actions, this file is shown on the run's summary page.
@@ -81,13 +95,15 @@ def cmd_compare(args: argparse.Namespace) -> int:
             "differences may come from the machine, not the code.",
             file=sys.stderr,
         )
-    return _report(base, new, args, f"{args.base} vs {args.new}")
+    title = args.title or f"{args.base} vs {args.new}"
+    return _report(base, new, args, title, " ".join(new_meta["command"]))
 
 
 def cmd_ab(args: argparse.Namespace) -> int:
     commands = {"base": _split(args.base), "new": _split(args.new)}
     samples = run_interleaved(commands, args.runs, args.warmup, _progress)
-    return _report(samples["base"], samples["new"], args, args.title or "A/B result")
+    title = args.title or "Before vs after"
+    return _report(samples["base"], samples["new"], args, title, f"{args.base}  vs  {args.new}")
 
 
 def _add_decision_options(p: argparse.ArgumentParser) -> None:
@@ -98,6 +114,8 @@ def _add_decision_options(p: argparse.ArgumentParser) -> None:
         help="smallest change in percent that counts (default 5)",
     )
     p.add_argument("--alpha", type=float, default=0.05, help="significance level (default 0.05)")
+    p.add_argument("--title", help="heading for the reports")
+    p.add_argument("--html", help="also write a visual HTML report to this file")
     p.add_argument("--markdown", help="also write the result table to this file")
     p.add_argument(
         "--summary", action="store_true", help="append the table to the GitHub Actions summary"
@@ -132,7 +150,6 @@ def build_parser() -> argparse.ArgumentParser:
     p_ab = sub.add_parser("ab", help="measure two commands, taking turns, and compare")
     p_ab.add_argument("--base", required=True, help="baseline command, quoted")
     p_ab.add_argument("--new", required=True, help="changed command, quoted")
-    p_ab.add_argument("--title", help="heading for the Markdown table")
     _add_run_options(p_ab)
     _add_decision_options(p_ab)
     p_ab.set_defaults(func=cmd_ab)

@@ -7,3 +7,5 @@ build/
 dist/
 *.json
 !docs/experiments.json
+
+!case-study/*.json
