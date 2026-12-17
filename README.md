@@ -7,7 +7,7 @@ peak memory), and uses statistics to decide whether a change really made it
 slower or bigger, really made it faster or smaller, or made no difference you
 can trust. It can fail a CI build when a real regression appears.
 
-It is small on purpose: under 750 lines of Python with **no runtime
+It is small on purpose: about 1,000 lines of Python with **no runtime
 dependencies**, and every statistical step is written out so it can be read
 and checked.
 
@@ -32,9 +32,14 @@ it the way a careful engineer would:
 5. **Test whether the difference is real** with a Mann-Whitney U test, which
    does not assume timings follow a bell curve (they usually have a long tail
    of slow runs).
-6. **Only call it a regression when it is both real and big enough to
+6. **Correct for testing three metrics at once** (time, CPU time, memory)
+   with Holm's method, so checking more metrics does not mean more false
+   alarms.
+7. **Only call it a regression when it is both real and big enough to
    matter**: p < 0.05 *and* the whole confidence interval is above the
    threshold (5% by default).
+8. **Say "not sure yet" instead of guessing**, and optionally measure more
+   runs until the answer is clear (`--max-runs`).
 
 ## Real use: making Retrace start 4x faster
 
@@ -75,6 +80,11 @@ Memory went down 63% (132.3 MB to 49.6 MB). This is real, not noise.
 50.7 MB. The raw runs are in [`case-study/`](case-study/), so anyone can
 re-run the comparison.
 
+**Keeping it fast.** Retrace now runs PerfGate on every change
+([`startup.yml`](https://github.com/IamSaketKukatkar/retrace/blob/main/.github/workflows/startup.yml)):
+the workflow installs the code from before and after the change side by side,
+times `retrace --help` on both, and fails if start-up clearly gets worse.
+
 The HTML report (`--html`) shows every run as a dot, so you can see the
 difference and the noise yourself:
 
@@ -83,7 +93,7 @@ difference and the noise yourself:
 ## A controlled example
 
 A real run on a MacBook (Apple M5, macOS 26.6, Python 3.12), recorded on
-17 Dec 2026. The "new" side does 20% more work in its main loop and also holds
+18 Dec 2026. The "new" side does 20% more work in its main loop and also holds
 50 MB of extra memory:
 
 ```
@@ -91,54 +101,71 @@ $ perfgate ab -n 20 \
     --base ".venv/bin/python examples/workload.py" \
     --new  ".venv/bin/python examples/workload.py --slowdown 20 --extra-mb 50"
 
-Metric            Base median  New median  Change   95% CI              p-value   Verdict
+Time went up 21% (159 ms to 192 ms). This is real, not noise.
+CPU time went up 21% (157 ms to 190 ms). This is real, not noise.
+Memory went up 281% (17.8 MB to 67.9 MB). This is real, not noise.
+
+Metric            Base median  New median  Change   95% CI              p (Holm)  Verdict
 ----------------  -----------  ----------  -------  ------------------  --------  ----------
-Wall time (s)     0.2037       0.2344      +15.1%   [+12.5%, +17.0%]    7.95e-07  regression
-CPU time (s)      0.2021       0.2322      +14.9%   [+12.3%, +16.7%]    7.95e-07  regression
-Peak memory (MB)  25.6         75.7        +195.6%  [+194.9%, +197.7%]  6.49e-08  regression
+Wall time (s)     0.1585       0.1915      +20.8%   [+18.9%, +22.9%]    1.69e-07  regression
+CPU time (s)      0.1573       0.1897      +20.6%   [+18.9%, +22.8%]    1.69e-07  regression
+Peak memory (MB)  17.8         67.9        +281.0%  [+280.6%, +281.3%]  1.69e-07  regression
 
 Regression found.            (exit code 1)
 ```
 
-Notice that 20% more work in the loop made the whole program about 15% slower,
-not 20%. Python's start-up time is part of every run and did not change, so it
-dilutes the difference. Measuring the whole program, not just the part you
-changed, is what users actually feel.
+The p-values are Holm-adjusted for testing three metrics, which is why all
+three show the same value here.
 
 ## Does it work? Measured on this machine
 
 [`scripts/experiment.py`](scripts/experiment.py) checks PerfGate against
 itself. Full output: [`docs/EXPERIMENTS.md`](docs/EXPERIMENTS.md) and
 [`docs/experiments.json`](docs/experiments.json). Settings: 15 runs per side,
-2 warm-up rounds, wall time, 5% threshold, alpha 0.05. Same MacBook as above.
+2 warm-up rounds, 5% threshold, alpha 0.05. Same MacBook as above, recorded
+18 Dec 2026 (the script took 5.7 minutes).
 
-**False alarms.** The same program on both sides, 20 times:
+**False alarms.** The same program on both sides, 20 times (wall time):
 
 | Verdict | Count |
 |---|---|
-| regression (a false alarm) | 0 of 20 |
-| no meaningful change | 18 of 20 |
-| inconclusive | 2 of 20 |
+| regression or improvement (a false alarm) | 0 of 20 |
+| no meaningful change | 11 of 20 |
+| inconclusive | 9 of 20 |
+
+**Measuring more when unsure.** The same check again, but with
+`--max-runs 45`: start with 15 runs, and add 15 more while any of the three
+metrics is inconclusive:
+
+| Result | Count |
+|---|---|
+| a false regression or improvement on any metric | 0 of 20 |
+| still inconclusive at the end | 0 of 20 |
+| runs used (smallest, median, largest) | 15, 15, 30 |
 
 **Sensitivity.** A known amount of extra work added to the loop, 5 trials each:
 
 | Extra work added | Reported as regression | Median measured change |
 |---|---|---|
-| +2% | 0 of 5 | +1.7% |
-| +5% | 0 of 5 | +3.6% |
-| +10% | 1 of 5 | +7.2% |
-| +20% | 5 of 5 | +13.6% |
+| +2% | 0 of 5 | +1.4% |
+| +5% | 0 of 5 | +4.9% |
+| +10% | 3 of 5 | +9.8% |
+| +20% | 5 of 5 | +17.0% |
 
 How to read this:
 
-* No false alarms in 20 tries, which is what a CI gate needs: a gate that
-  cries wolf gets switched off.
-* Changes smaller than the 5% threshold are, by design, not reported. Most
-  "+10% work" trials measured about 7% overall, so their confidence interval
-  overlapped 5% and the verdict was *inconclusive* rather than a guess. More
-  runs narrow the interval; that is what "inconclusive" is asking for.
-* These numbers are for one quiet laptop and one workload. Shared CI machines
-  are noisier, which is why the CI demo job reports but does not fail.
+* No false alarms in 40 same-program comparisons, which is what a CI gate
+  needs: a gate that cries wolf gets switched off.
+* With a fixed 15 runs, 9 of 20 same-program comparisons were inconclusive:
+  the noise was too large to promise the change was under 5%. With
+  `--max-runs`, every one reached a clear answer, and most needed no extra
+  runs at all.
+* Changes at or below the 5% threshold are, by design, not reported. A +10%
+  change sits close enough to the threshold that it was caught 3 times out of
+  5; the other 2 were inconclusive rather than a guess.
+* These numbers are for one laptop and one workload. An earlier run of the
+  same script on the same laptop had only 2 of 20 inconclusive, so noise
+  changes from session to session. Shared CI machines are noisier still.
 
 ## How it works
 
@@ -146,7 +173,8 @@ How to read this:
 perfgate/
   html.py      the visual report: plain-English verdicts and a dot per run
   measure.py   run a command, measure one run, take turns between commands
-  stats.py     median, percent change, bootstrap interval, Mann-Whitney U
+  windows.py   the same measurements on Windows, using a Job Object
+  stats.py     median, percent change, bootstrap interval, Mann-Whitney U, Holm
   compare.py   the decision rule: regression / improvement / no change / inconclusive
   results.py   save and load runs as JSON, with the machine they ran on
   report.py    terminal table and Markdown table
@@ -157,8 +185,18 @@ perfgate/
   `os.wait4` waits for it. `wait4` returns the resource usage of exactly that
   child process: user + system CPU time and peak resident memory
   (`ru_maxrss`, which is bytes on macOS and kilobytes on Linux). Wall time
-  comes from `time.perf_counter`. Windows has no `wait4`, so there PerfGate
-  records wall time only.
+  comes from `time.perf_counter`.
+* **Measuring on Windows.** Windows has no `wait4`. PerfGate starts the
+  program suspended, puts it in a **Job Object** (a Windows kernel object that
+  groups a process with every process it starts), then lets it run. Afterwards
+  the job reports total CPU time and peak memory for the whole group. This
+  matters because on Windows `python.exe` in a virtual environment and
+  console scripts like `retrace.exe` are launchers that start the real
+  interpreter as a second process; measuring only the first process would
+  miss almost all the work. It uses `ctypes`, so there is still no dependency.
+* **Busy machine warning.** If the load average shows other programs using
+  most of the CPUs before or after measuring, PerfGate warns that the results
+  may be noisy (macOS and Linux).
 * **Statistics.** Implemented with the standard library and checked against
   SciPy in the tests (25 random datasets, plus ties).
 * **Decision rule.** In [`compare.py`](perfgate/compare.py), 10 lines.
@@ -190,6 +228,7 @@ perfgate run -n 20 -o new.json  -- python app.py
 perfgate compare base.json new.json
 
 # Options for compare and ab
+--max-runs 60     (ab only) if not sure yet, keep measuring up to 60 runs
 --threshold 5     smallest change in percent that counts
 --alpha 0.05      significance level
 --html report.html  write a visual report (plain English plus a chart)
@@ -207,7 +246,7 @@ because then the difference may come from the machine and not the code.
 
 ## CI
 
-[`ci.yml`](.github/workflows/ci.yml) runs lint and the 65 tests on Ubuntu,
+[`ci.yml`](.github/workflows/ci.yml) runs lint and the 72 tests on Ubuntu,
 macOS and Windows with Python 3.11, 3.12 and 3.13. A second job measures the
 demo workload against a +20% version on each operating system and writes the
 result table to the run's summary page, so real Windows and Linux measurements
@@ -217,7 +256,11 @@ are visible there.
 
 * It measures whole processes. It does not show *where* time is spent inside a
   program; use a profiler for that once PerfGate says something changed.
-* Peak memory and CPU time are not recorded on Windows.
+* On Windows, peak memory is peak *committed* memory of the largest process
+  (what a Job Object records), not peak resident memory as on macOS and
+  Linux. Compare Windows results only with Windows results.
+* The busy-machine warning uses the load average, which Windows does not
+  have.
 * The Mann-Whitney p-value uses the normal approximation, which is accurate
   for about 10 or more runs per side. With fewer runs, use more runs.
 * Results from different machines should not be compared; PerfGate stores the
