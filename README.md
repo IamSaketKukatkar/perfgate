@@ -39,9 +39,9 @@ it the way a careful engineer would:
 ## Real use: making Retrace start 4x faster
 
 [Retrace](https://github.com/IamSaketKukatkar/retrace) is another project of
-mine, a RAG debugging tool. Timing the help command of each of my tools showed
-that `retrace --help` took about 0.95 s, while similar tools took 0.03 to
-0.26 s.
+mine, a RAG debugging tool. A quick check of how long each of my tools takes
+just to print its help text showed Retrace as the outlier: well over half a
+second, while the others took between 0.03 and 0.26 s.
 
 **Finding the cause.** `python -X importtime -m retrace --help` lists how long
 every import takes. About 0.47 s of the 0.62 s import time was
