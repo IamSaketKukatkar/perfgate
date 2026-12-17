@@ -84,3 +84,20 @@ def test_compare_writes_html_report(tmp_path, capsys):
     text = page.read_text()
     assert "<h1>My change</h1>" in text
     assert text.count("<circle") == 40  # one dot per run, before and after
+
+
+def test_ab_max_runs_measures_more_when_unsure(tmp_path, capsys):
+    # With a threshold of 0%, wall time of the same command can never be
+    # "no meaningful change", so PerfGate keeps measuring up to --max-runs.
+    cmd = f'"{sys.executable}" -c pass'
+    md = tmp_path / "out.md"
+    args = ["ab", "-n", "3", "-w", "0", "--max-runs", "6", "--threshold", "0"]
+    args += ["--base", cmd, "--new", cmd, "--no-fail", "--markdown", str(md)]
+    assert main(args) == EXIT_OK
+    assert "Not sure yet after 3 runs; measuring 3 more" in capsys.readouterr().err
+
+
+def test_ab_max_runs_below_runs_is_an_error(capsys):
+    cmd = f'"{sys.executable}" -c pass'
+    args = ["ab", "-n", "5", "--max-runs", "3", "--base", cmd, "--new", cmd]
+    assert main(args) == EXIT_ERROR

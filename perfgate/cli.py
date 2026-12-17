@@ -17,9 +17,9 @@ import sys
 from pathlib import Path
 
 from . import __version__, results
-from .compare import compare_all
+from .compare import any_inconclusive, compare_all
 from .html import plain_sentence, to_html
-from .measure import CommandFailed, Sample, run_interleaved
+from .measure import CommandFailed, Sample, busy_warning, load_average, run_interleaved
 from .report import any_regression, to_markdown, to_text
 
 EXIT_OK = 0
@@ -41,6 +41,19 @@ def _progress(done: int, total: int) -> None:
     print(f"\r  round {done}/{total}", end="", file=sys.stderr, flush=True)
     if done == total:
         print(file=sys.stderr)
+
+
+def _measure(commands: dict[str, list[str]], runs: int, warmup: int) -> dict[str, list[Sample]]:
+    """Measure, and warn if other programs kept the machine busy meanwhile."""
+    load_before = load_average()
+    samples = run_interleaved(commands, runs, warmup, _progress)
+    cpus = os.cpu_count()
+    # Before measuring, PerfGate adds no load itself; afterwards the 1-minute
+    # average still includes about one process of its own.
+    warning = busy_warning(load_before, cpus, own=0) or busy_warning(load_average(), cpus)
+    if warning:
+        print(warning, file=sys.stderr)
+    return samples
 
 
 def _report(
@@ -80,7 +93,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     if not command:
         print("error: give the command to measure after --", file=sys.stderr)
         return EXIT_ERROR
-    samples = run_interleaved({"run": command}, args.runs, args.warmup, _progress)
+    samples = _measure({"run": command}, args.runs, args.warmup)
     results.save(Path(args.output), command, samples["run"], args.warmup)
     print(f"Saved {len(samples['run'])} runs to {args.output}")
     return EXIT_OK
@@ -99,9 +112,48 @@ def cmd_compare(args: argparse.Namespace) -> int:
     return _report(base, new, args, title, " ".join(new_meta["command"]))
 
 
+def measure_ab(
+    commands: dict[str, list[str]],
+    runs: int,
+    warmup: int,
+    max_runs: int | None = None,
+    threshold_pct: float = 5.0,
+    alpha: float = 0.05,
+) -> dict[str, list[Sample]]:
+    """Measure ``base`` and ``new``, taking turns.
+
+    If ``max_runs`` is given and any metric is still inconclusive, measure
+    more batches (each as big as the first) until every metric has a clear
+    answer or ``max_runs`` is reached. No warm-up is needed for the extra
+    batches: the commands are already warm.
+    """
+    if max_runs is not None and max_runs < runs:
+        raise ValueError("--max-runs must be at least --runs")
+    samples = _measure(commands, runs, warmup)
+    while max_runs is not None:
+        done = len(samples["base"])
+        remaining = max_runs - done
+        if remaining < 2:
+            break
+        comparison = compare_all(samples["base"], samples["new"], threshold_pct, alpha)
+        if not any_inconclusive(comparison):
+            break
+        extra = min(runs, remaining)
+        print(
+            f"Not sure yet after {done} runs; measuring {extra} more (up to {max_runs}).",
+            file=sys.stderr,
+        )
+        more = _measure(commands, extra, 0)
+        for name in samples:
+            samples[name].extend(more[name])
+    return samples
+
+
 def cmd_ab(args: argparse.Namespace) -> int:
     commands = {"base": _split(args.base), "new": _split(args.new)}
-    samples = run_interleaved(commands, args.runs, args.warmup, _progress)
+    samples = measure_ab(
+        commands, args.runs, args.warmup, args.max_runs, args.threshold, args.alpha
+    )
     title = args.title or "Before vs after"
     return _report(samples["base"], samples["new"], args, title, f"{args.base}  vs  {args.new}")
 
@@ -151,6 +203,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_ab.add_argument("--base", required=True, help="baseline command, quoted")
     p_ab.add_argument("--new", required=True, help="changed command, quoted")
     _add_run_options(p_ab)
+    p_ab.add_argument(
+        "--max-runs",
+        type=int,
+        help="if a result is inconclusive, keep measuring more rounds up to this many runs",
+    )
     _add_decision_options(p_ab)
     p_ab.set_defaults(func=cmd_ab)
     return parser
