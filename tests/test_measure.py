@@ -28,6 +28,13 @@ def test_peak_memory_sees_allocation():
     assert big - small > 60
 
 
+def test_small_command_is_not_reported_as_big():
+    # Regression test: on Linux, the peak memory of the process that starts a
+    # command carries over to the command. The test process is over 100 MB, so
+    # without the helper an empty Python program measured over 100 MB there.
+    assert measure_once([PY, "-c", "pass"]).peak_rss_mb < 40
+
+
 def test_cpu_of_child_processes_is_counted():
     # The command starts a second Python process that does the real work, like
     # a launcher does. Its CPU time must be counted too.

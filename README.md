@@ -173,6 +173,7 @@ How to read this:
 perfgate/
   html.py      the visual report: plain-English verdicts and a dot per run
   measure.py   run a command, measure one run, take turns between commands
+  _linux_helper.py  starts the command on Linux, so PerfGate's memory does not count
   windows.py   the same measurements on Windows, using a Job Object
   stats.py     median, percent change, bootstrap interval, Mann-Whitney U, Holm
   compare.py   the decision rule: regression / improvement / no change / inconclusive
@@ -186,6 +187,13 @@ perfgate/
   child process: user + system CPU time and peak resident memory
   (`ru_maxrss`, which is bytes on macOS and kilobytes on Linux). Wall time
   comes from `time.perf_counter`.
+* **A Linux detail that CI caught.** On Linux, a program's peak memory is
+  never reported as smaller than the peak memory of the process that started
+  it (Linux carries the old peak over when a program starts). The first CI run
+  on Linux measured an empty Python program at about 118 MB, the size of the
+  test process. So on Linux PerfGate starts a tiny helper script
+  ([`_linux_helper.py`](perfgate/_linux_helper.py)) that starts the command
+  and reports its numbers; a test now guards against this.
 * **Measuring on Windows.** Windows has no `wait4`. PerfGate starts the
   program suspended, puts it in a **Job Object** (a Windows kernel object that
   groups a process with every process it starts), then lets it run. Afterwards
@@ -246,7 +254,7 @@ because then the difference may come from the machine and not the code.
 
 ## CI
 
-[`ci.yml`](.github/workflows/ci.yml) runs lint and the 72 tests on Ubuntu,
+[`ci.yml`](.github/workflows/ci.yml) runs lint and the 73 tests on Ubuntu,
 macOS and Windows with Python 3.11, 3.12 and 3.13. A second job measures the
 demo workload against a +20% version on each operating system and writes the
 result table to the run's summary page, so real Windows and Linux measurements

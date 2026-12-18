@@ -35,6 +35,21 @@ done. If a program waits on disk or the network, wall time grows but CPU time
 does not; if it uses several cores, CPU time can exceed wall time. Looking at
 both helps tell "doing more work" apart from "waiting more".
 
+### `_linux_helper.py`: why Linux needs a helper
+
+The first CI run on Linux failed: an empty Python program measured about
+118 MB, exactly the size of the pytest process. On Linux, when a process
+starts a new program, the kernel keeps the old peak memory value
+(`ru_maxrss`), so the command can never look smaller than its parent.
+
+The fix: PerfGate runs `python -I -S _linux_helper.py <command>`. The helper
+imports only `os`, `sys` and `time`, so it is small. It `fork`s, the child
+`exec`s the command, and the helper uses `wait4` and prints one line: wall
+time, CPU time, peak memory, exit code. The helper times the command itself,
+so the helper's own start-up is not counted. `-I` (isolated mode) and `-S`
+(no site packages) keep it as small as possible. A test checks that an empty
+Python program measures under 40 MB.
+
 ### `windows.py`: measuring on Windows with a Job Object
 
 The obvious Windows call, `GetProcessTimes`, reports one process only. That

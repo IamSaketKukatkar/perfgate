@@ -13,6 +13,7 @@ import sys
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 
 # The metrics PerfGate knows about. For all of them, lower is better.
 METRICS = {
@@ -42,11 +43,32 @@ def _maxrss_to_mb(maxrss: int) -> float:
     return maxrss / 1024
 
 
+_HELPER = Path(__file__).with_name("_linux_helper.py")
+
+
+def _measure_linux(cmd: list[str]) -> tuple[float, float, float, int]:
+    """Measure through ``_linux_helper.py``; see that file for why.
+
+    ``-I`` (isolated) and ``-S`` (no site packages) keep the helper small.
+    The helper times the command itself, so its own start-up is not counted.
+    """
+    out = subprocess.run(
+        [sys.executable, "-I", "-S", str(_HELPER), *cmd],
+        stdout=subprocess.PIPE,
+        text=True,
+        check=True,
+    ).stdout.split()
+    wall, cpu, maxrss_kb, code = float(out[0]), float(out[1]), int(out[2]), int(out[3])
+    return wall, cpu, _maxrss_to_mb(maxrss_kb), code
+
+
 def measure_once(cmd: list[str]) -> Sample:
     """Run ``cmd`` once and return its measurements.
 
     On macOS and Linux, ``os.wait4`` returns the resource usage of the child
     process we started, including any processes it started and waited for.
+    On Linux the command is started through a small helper process, so that
+    PerfGate's own memory does not leak into the result.
     Windows has no ``wait4``, so there we use a Windows Job Object instead
     (see ``windows.py``), which also counts every process the command starts.
     """
@@ -54,6 +76,8 @@ def measure_once(cmd: list[str]) -> Sample:
         from .windows import measure_windows
 
         cpu, peak, wall, code = measure_windows(cmd)
+    elif sys.platform.startswith("linux"):
+        wall, cpu, peak, code = _measure_linux(cmd)
     else:
         start = time.perf_counter()
         proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
